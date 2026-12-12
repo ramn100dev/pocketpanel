@@ -214,22 +214,30 @@ def test_folder_shows_photos(tree):
     (fotos / "e.mp4").write_bytes(b"0123")
     files, shares, c = make(tree)
     tok = shares.create(str(fotos), True)["token"]
+    # en lista (la de siempre): todo, y las fotos/vídeos se abren en su página
     page = c.get(f"/s/{tok}").text
-    # galería con las fotos, que se ven sin bajarlas (y no cuentan como descarga)
-    assert f'<div class="gallery"><a href="/s/{tok}?p=a.jpg"' in page
-    assert f'src="/s/{tok}/dl?p=c.png&inline=1"' in page and 'loading="lazy"' in page
-    assert f'/s/{tok}/dl?p=d.heic"' in page and "d.heic&inline" not in page
-    assert f'<a href="/s/{tok}?p=e.mp4">e.mp4</a>' in page  # el vídeo, en su página
+    assert "<ul>" in page and 'class="grid"' not in page and "<img" not in page
+    assert f'<a href="/s/{tok}?p=a.jpg">a.jpg</a>' in page and f'<a href="/s/{tok}?p=e.mp4">e.mp4</a>' in page
+    assert f'<a href="/s/{tok}/dl?p=d.heic">d.heic</a>' in page and f'<a href="/s/{tok}?p=viaje">viaje</a>' in page
+    assert f'href="/s/{tok}?v=grid"' in page and 'class="on" aria-current="true" title="Lista"' in page
+    # en cuadrícula: miniatura de las fotos, el tipo en la esquina y el nombre debajo; la vista sigue al entrar
+    g = c.get(f"/s/{tok}", params={"v": "grid"}).text
+    assert 'class="grid"' in g and 'class="on" aria-current="true" title="Cuadrícula"' in g
+    assert f'<a class="tile" href="/s/{tok}?p=c.png&v=grid" title="c.png"><span class="thumb"><img src="/s/{tok}/dl?p=c.png&inline=1"' in g
+    assert '<span class="type">PNG</span></span><span class="name">c.png</span>' in g
+    assert '<span class="type">MP4</span>' in g and "d.heic&inline" not in g and '<span class="type">HEIC</span>' in g
+    assert f'href="/s/{tok}?p=viaje&v=grid"' in g and f'href="/s/{tok}"' in g  # volver a lista
     pic = c.get(f"/s/{tok}/dl", params={"p": "c.png", "inline": 1})
     assert pic.content == b"\x89PNG" and pic.headers["cache-control"] == "private, max-age=3600"
-    assert shares.get(tok)["hits"] == 0
+    assert shares.get(tok)["hits"] == 0  # ver no es descargar
     assert c.get(f"/s/{tok}/dl", params={"p": "c.png"}).headers["cache-control"] == "no-store"  # descargar: sin caché
     # la foto en su página: volver a la carpeta y pasar a la siguiente (fotos y vídeos, en orden)
     one = c.get(f"/s/{tok}", params={"p": "a.jpg"}).text
     assert f'<nav><a href="/s/{tok}">fotos</a></nav>' in one and "1 de 3" in one and "Anterior" not in one
     assert f'href="/s/{tok}?p=c.png">Siguiente' in one
-    last = c.get(f"/s/{tok}", params={"p": "e.mp4"}).text
-    assert "3 de 3" in last and f'href="/s/{tok}?p=c.png">← Anterior' in last and "Siguiente" not in last
+    last = c.get(f"/s/{tok}", params={"p": "e.mp4", "v": "grid"}).text
+    assert "3 de 3" in last and f'href="/s/{tok}?p=c.png&v=grid">← Anterior' in last and "Siguiente" not in last
+    assert f'<nav><a href="/s/{tok}?v=grid">fotos</a></nav>' in last
     # en una subcarpeta, lo mismo con su ruta
     (fotos / "viaje" / "f.jpg").write_bytes(b"\xff\xd8")
     sub = c.get(f"/s/{tok}", params={"p": "viaje/f.jpg"}).text
@@ -238,6 +246,10 @@ def test_folder_shows_photos(tree):
     solo = shares.create(str(fotos / "a.jpg"), False)["token"]
     alone = c.get(f"/s/{solo}").text
     assert "<img" in alone and "<nav>" not in alone and "1 de 1" not in alone
+    # carpeta vacía, en las dos vistas
+    empty = shares.create(str(fotos / "vacia"), True)["token"]
+    assert "Carpeta vacía" in c.get(f"/s/{empty}").text and "Carpeta vacía" in c.get(f"/s/{empty}?v=grid").text
+
 
 def test_password_page_and_spaces(tree):
     import base64, hashlib, re as _re

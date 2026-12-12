@@ -137,9 +137,9 @@ walks you through it step by step, and shows ✓ or ✗ on each step:
    with a password (visible while you type it and shown once with the new link; only its hash is kept). The
    list shows each exact link.
 
-Folders show their photos as a gallery (each one opens on its own page with previous/next, like videos and audio)
-and the rest of their contents (no hidden files or symlinks; nothing outside the folder is ever served), and download
-as a `.zip`. 🔗 also lists every link with its downloads and lets you remove it. Links and settings live in
+Folders show their contents as a list or as a grid (thumbnails, the file type in the corner and the name below),
+with a toggle between the two. Photos, videos and audio open on their own page with previous/next. No hidden files
+or symlinks are shown and nothing outside the folder is ever served. Folders download as a `.zip`. 🔗 also lists every link with its downloads and lets you remove it. Links and settings live in
 `data/shares.json`; expired links are cleaned up a week later. If the proxy isn't on `127.0.0.1` or in Docker
 (`172.16.0.0/12`), set `PANEL_SHARE_TRUSTED_PROXIES` in `.env` so the password retry limit sees real client IPs.
 

@@ -327,9 +327,24 @@ li a { flex: 1; min-width: 0; color: var(--text); text-decoration: none; overflo
 li a:hover { color: var(--accent); }
 li .muted { flex: none; text-align: right; }
 .ico { flex: none; width: 22px; text-align: center; }
-.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 14px; }
-.gallery a { display: block; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--line); }
-.gallery img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.views { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.views a { display: grid; place-items: center; width: 42px; height: 38px; color: var(--muted); }
+.views a + a { border-left: 1px solid var(--line); }
+.views a.on { background: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .views a.on { color: #10140d; } }
+.views a:not(.on):hover { color: var(--text); }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+@media (max-width: 560px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--text); text-decoration: none; }
+.thumb { position: relative; display: grid; place-items: center; aspect-ratio: 1; border-radius: 10px;
+  overflow: hidden; background: var(--bg); border: 1px solid var(--line); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb .big { font-size: 42px; }
+.type { position: absolute; top: 6px; right: 6px; padding: 2px 6px; border-radius: 6px; background: rgb(0 0 0 / .62);
+  color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; }
+.tile .name { font-size: 13px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile:hover .thumb { border-color: var(--accent); }
+.tile:hover .name { color: var(--accent); }
 input { font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
   color: var(--text); width: 100%; max-width: 320px; }
 .error { color: #d24a3c; }
@@ -452,6 +467,13 @@ def _when(ts: int, tz) -> str:
     return f"{d.day} {MONTHS[d.month - 1]} {d.year}, {d:%H:%M}"
 
 
+ICON_LIST = ('<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" '
+             'stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>')
+ICON_GRID = ('<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="currentColor">'
+             '<rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.5"/>'
+             '<rect x="2.5" y="11" width="6.5" height="6.5" rx="1.5"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.5"/></svg>')
+
+
 def sorted_entries(entries: list) -> list:
     """Lo que enseña una carpeta compartida: sin ocultos ni enlaces simbólicos, carpetas primero."""
     return sorted((e for e in entries if not e["name"].startswith(".") and not e["link"]),
@@ -544,16 +566,22 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         return PlainTextResponse("User-agent: *\nDisallow: /\n", headers=HEADERS)
 
     @app.get("/s/{token}")
-    async def show(token: str, request: Request, p: str = ""):
+    async def show(token: str, request: Request, p: str = "", v: str = ""):
         link = link_of(token)
         if not unlocked(request, token, link):
             return lock_page(token, link)
         path, rel, st = await target(link, p)
+        grid = v == "grid"  # la vista de la carpeta va en la dirección: se mantiene al entrar y al volver
+
+        def at(r: str, view: bool = grid) -> str:
+            q = "&".join(x for x in (f"p={quote(r)}" if r else "", "v=grid" if view else "") if x)
+            return f"/s/{token}" + (f"?{q}" if q else "")
+
         dl = f"/s/{token}/dl?p={quote(rel)}"
         parts = rel.split("/") if rel else []
-        crumbs = [f'<a href="/s/{token}">{html.escape(link["name"])}</a>']
+        crumbs = [f'<a href="{at("")}">{html.escape(link["name"])}</a>']
         for i, x in enumerate(parts[:-1] if not st["dir"] else parts):
-            crumbs.append(f'<a href="/s/{token}?p={quote("/".join(parts[:i + 1]))}">{html.escape(x)}</a>')
+            crumbs.append(f'<a href="{at("/".join(parts[:i + 1]))}">{html.escape(x)}</a>')
         if not st["dir"]:
             name = html.escape(posixpath.basename(path))
             mime = mime_of(path)
@@ -574,7 +602,7 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
                         near = []
                     if parts[-1] in near:
                         i = near.index(parts[-1])
-                        hrefs = [f"/s/{token}?p={quote(posixpath.join(folder, n) if folder else n)}" for n in near]
+                        hrefs = [at(posixpath.join(folder, n) if folder else n) for n in near]
                         prev = f'<a class="btn" href="{hrefs[i - 1]}">← Anterior</a>' if i > 0 else ""
                         nxt = f'<a class="btn" href="{hrefs[i + 1]}">Siguiente →</a>' if i + 1 < len(near) else ""
                         nav += f'<div class="row">{prev}{nxt}<span class="muted">{i + 1} de {len(near)}</span></div>'
@@ -590,30 +618,45 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         entries = sorted_entries(entries)
         more = len(entries) > MAX_ITEMS
         entries = entries[:MAX_ITEMS]
-        rows, pics = [], []
+        items = []
         for e in entries:
             r = f"{rel}/{e['name']}" if rel else e["name"]
-            # fotos, vídeos y audio se abren en su página (se ven sin bajarlos); lo demás, se descarga
-            href = f"/s/{token}?p={quote(r)}" if e["dir"] or media(e["name"]) else f"/s/{token}/dl?p={quote(r)}"
-            if not e["dir"] and mime_of(e["name"]).startswith("image/") and can_inline(e["name"]):
-                pics.append(f'<a href="{href}" title="{html.escape(e["name"])}"><img src="/s/{token}/dl?p={quote(r)}'
-                            f'&inline=1" alt="{html.escape(e["name"])}" loading="lazy" decoding="async"></a>')
-                continue  # ya sale en la galería
-            meta = "" if e["dir"] else fmt_bytes(e["size"])
-            rows.append(f'<li><span class="ico">{"📁" if e["dir"] else "📄"}</span>'
-                        f'<a href="{href}">{html.escape(e["name"])}</a><span class="muted">{meta}</span></li>')
-        gallery = f'<div class="gallery">{"".join(pics)}</div>' if pics else ""
-        listing = "".join(rows) or ("" if pics else '<li><span class="muted">Carpeta vacía</span></li>')
+            n = html.escape(e["name"])
+            # carpetas, fotos, vídeos y audio se abren en su página (se ven sin bajarlos); lo demás, se descarga
+            href = at(r) if e["dir"] or media(e["name"]) else f"/s/{token}/dl?p={quote(r)}"
+            mime = "" if e["dir"] else mime_of(e["name"])
+            ico = "📁" if e["dir"] else {"image": "🖼️", "video": "🎬", "audio": "🎵"}.get(mime.split("/")[0], "📄")
+            if grid:
+                ext = posixpath.splitext(e["name"])[1][1:5].upper()
+                pic = (f'<img src="/s/{token}/dl?p={quote(r)}&inline=1" alt="" loading="lazy" decoding="async">'
+                       if mime.startswith("image/") and can_inline(e["name"]) else f'<span class="big">{ico}</span>')
+                badge = f'<span class="type">{html.escape(ext)}</span>' if ext and not e["dir"] else ""
+                items.append(f'<a class="tile" href="{href}" title="{n}"><span class="thumb">{pic}{badge}</span>'
+                             f'<span class="name">{n}</span></a>')
+            else:
+                meta = "" if e["dir"] else fmt_bytes(e["size"])
+                items.append(f'<li><span class="ico">{ico}</span><a href="{href}">{n}</a>'
+                             f'<span class="muted">{meta}</span></li>')
         if more:
-            listing += f'<li><span class="muted">Y más: aquí salen los {MAX_ITEMS} primeros. Bájala en .zip.</span></li>'
+            items.append(f'<p class="muted">Y más: aquí salen los {MAX_ITEMS} primeros. Bájala en .zip.</p>' if grid else
+                         f'<li><span class="muted">Y más: aquí salen los {MAX_ITEMS} primeros. Bájala en .zip.</span></li>')
+        if not entries:
+            body = '<ul><li><span class="muted">Carpeta vacía</span></li></ul>'
+        else:
+            body = f'<div class="grid">{"".join(items)}</div>' if grid else f'<ul>{"".join(items)}</ul>'
+        def view(on: bool, label: str, icon: str, href: str) -> str:
+            cur = ' class="on" aria-current="true"' if on else ""
+            return f'<a href="{href}"{cur} title="{label}" aria-label="{label}">{icon}</a>'
+        views = ('<div class="views" role="group" aria-label="Vista">'
+                 + view(not grid, "Lista", ICON_LIST, at(rel, False)) + view(grid, "Cuadrícula", ICON_GRID, at(rel, True))
+                 + "</div>")
         title = posixpath.basename(path) or link["name"]
         return page(title, f'<div class="card"><h1>{html.escape(title)}</h1>'
                     f'<p class="muted">{len(entries)} elemento{"s" * (len(entries) != 1)}'
                     f'{(" · " + expiry(link)) if expiry(link) else ""}</p>'
                     f'<nav>{" / ".join(crumbs)}</nav>'
                     f'<div class="row"><a class="btn primary" href="/s/{token}/zip?p={quote(rel)}">'
-                    f'Descargar todo (.zip)</a></div>'
-                    f'{gallery}{f"<ul>{listing}</ul>" if listing else ""}</div>')
+                    f'Descargar todo (.zip)</a>{views}</div>{body}</div>')
 
     @app.post("/s/{token}")
     async def unlock(token: str, request: Request):
