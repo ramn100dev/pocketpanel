@@ -19,7 +19,11 @@ DEFAULT_API = "http://127.0.0.1:81"
 DOMAIN_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 NPM_IMAGE_RE = re.compile(r"nginx-proxy-manager", re.I)
 # Lo que se añade a un host nuevo: descargas grandes sin pasar por el disco del proxy
-ADVANCED = "proxy_buffering off;\nproxy_read_timeout 3600s;\nproxy_send_timeout 3600s;"
+# Lo que lleva el host que crea el panel: la IP del visitante es la de la conexión (NPM, si no, se fía de X-Real-IP si
+# llega de la LAN, de Docker o de una CDN, y cualquiera de ahí podría hacerse pasar por otra IP ante el límite de
+# intentos de las contraseñas) y descargas grandes sin cortes ni búfer.
+ADVANCED = ("set_real_ip_from 127.0.0.1/32;\n"
+            "proxy_buffering off;\nproxy_read_timeout 3600s;\nproxy_send_timeout 3600s;")
 
 
 class NPMError(ValueError):
