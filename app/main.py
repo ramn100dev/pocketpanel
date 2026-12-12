@@ -18,6 +18,7 @@ from .config import Config, ConfigError, saved_values, settings
 from .config_writer import apply_changes
 from .core import Shared, json_body
 from .authstore import ensure_secret, save_pin
+from .guard import SameOriginGuard
 from .npm import NPMAccount
 from .secrets import load_secrets, save_secrets
 from .core import Context, UnavailableError
@@ -132,12 +133,11 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     @app.post("/api/login")
     async def login(request: Request, response: Response):
         ip = _ip(request)
-        if not limiter.allowed(ip):
+        body = await json_body(request)  # antes de mirar el límite: entre mirarlo y apuntar el intento, nada de await
+        if not limiter.attempt(ip):
             raise HTTPException(429, "demasiados intentos, espera unos minutos")
-        body = await request.json()
-        if not cfg.pin_hash or not auth.verify_pin(str(body.get("pin", "")), cfg.pin_hash):
-            limiter.fail(ip)
-            raise HTTPException(401, "PIN incorrecto")
+        if not cfg.pin_hash or not await auth.verify_pin_async(str(body.get("pin", "")), cfg.pin_hash):
+            raise HTTPException(401, "PIN incorrecto")  # el intento ya contó
         limiter.ok(ip)
         https = request.url.scheme == "https"  # con un proxy de confianza, uvicorn ya lo ha puesto a https
         response.set_cookie(auth.COOKIE, auth.make_token(cfg.secret), max_age=auth.TOKEN_MAX_AGE,
@@ -282,14 +282,14 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     @app.post("/api/push/subscribe", dependencies=authed)
     async def push_subscribe(request: Request):
         try:
-            ctx.push.subscribe(await request.json())
+            ctx.push.subscribe(await json_body(request))
         except ValueError as e:
             raise HTTPException(400, str(e))
         return {"ok": True}
 
     @app.post("/api/push/unsubscribe", dependencies=authed)
     async def push_unsubscribe(request: Request):
-        ctx.push.unsubscribe((await request.json()).get("endpoint", ""))
+        ctx.push.unsubscribe((await json_body(request)).get("endpoint", ""))
         return {"ok": True}
 
     @app.post("/api/push/test", dependencies=authed)
@@ -523,6 +523,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         return assets.response(f, request.headers, IMMUTABLE if ver == assets.version() else "no-cache")
 
     app.add_middleware(GzipJSON)
+    app.add_middleware(SameOriginGuard, allowed_hosts=cfg.allowed_hosts)  # la última: la de más fuera
     for name, d in mod_dirs.items():
         app.mount(f"/modules/{name}", Static(directory=d), name=f"module-{name}")
     app.mount("/", Static(directory=cfg.web_dir, html=True, check_dir=False), name="web")

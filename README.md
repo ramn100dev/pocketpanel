@@ -111,7 +111,11 @@ and run `docker compose up -d --force-recreate` (answer *n* if `./install.sh` of
 Open `http://<server>:9300`. Over plain HTTP everything works except push notifications and installing it as an
 app, which browsers only allow over HTTPS: put it behind your reverse proxy (NPM, Caddy, Traefik…, with
 WebSockets on) and set `PANEL_TRUSTED_PROXIES` to the proxy's IP (CIDR allowed, e.g. `172.16.0.0/12` for a
-proxy in Docker) so the panel sees the real client IP for the login limit.
+proxy in Docker) so the panel sees the real client IP for the login limit. If the proxy gives it a domain, add it
+to `PANEL_ALLOWED_HOSTS` (comma-separated): the panel only answers to IP addresses, names without a dot,
+`*.ts.net`, `*.local` and the names listed there, so a web page can't point its own domain at the panel (DNS
+rebinding). Changes and WebSockets are only accepted from the panel's own page: other sites, even other ports of
+the same IP or sibling subdomains, can't act through your browser.
 
 ## Share links (files module)
 

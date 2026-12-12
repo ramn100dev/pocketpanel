@@ -71,6 +71,8 @@ class Config:
     jfa_user: str = ""
     jfa_pass: str = ""
     config_path: str = ""
+    allowed_hosts: str = ""  # PANEL_ALLOWED_HOSTS: nombres con punto a los que contesta (el dominio del proxy)
+    panel_port: int = 9300  # PANEL_PORT: el del panel (los enlaces no pueden escuchar en él)
     extra: dict = field(default_factory=dict)
 
     def enabled(self, name: str) -> bool:
@@ -220,6 +222,10 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
         ssh_port = int(e("PANEL_SSH_PORT", "22"))
     except ValueError as ex:
         raise ConfigError("PANEL_SSH_PORT: tiene que ser un número") from ex
+    try:
+        panel_port = int(e("PANEL_PORT", "9300"))
+    except ValueError as ex:
+        raise ConfigError("PANEL_PORT: tiene que ser un número") from ex
     return Config(
         **top,
         modules=_modules(raw.get("modules")),
@@ -242,6 +248,8 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
         jfa_user=jfa.get("jfa_user") or e("PANEL_JFA_USER", ""),
         jfa_pass=jfa.get("jfa_pass") or e("PANEL_JFA_PASS", ""),
         config_path=str(path),
+        allowed_hosts=e("PANEL_ALLOWED_HOSTS", ""),
+        panel_port=panel_port,
     )
 
 

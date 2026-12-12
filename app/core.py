@@ -71,6 +71,10 @@ class Context:
 
 
 async def json_body(request: Request) -> dict:
+    # Solo JSON de verdad: un formulario o un text/plain de otra web no se toma por uno (eso no lo deja el navegador
+    # sin preguntar antes, y el panel no contesta a esa pregunta)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "se esperaba JSON")
     try:
         b = await request.json()
     except ValueError:
