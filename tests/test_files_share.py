@@ -251,6 +251,68 @@ def test_folder_shows_photos(tree):
     assert "Carpeta vacía" in c.get(f"/s/{empty}").text and "Carpeta vacía" in c.get(f"/s/{empty}?v=grid").text
 
 
+
+def test_password_guesses_at_once_and_per_link(tree):
+    """Muchos intentos a la vez cuentan antes de comprobarse; y por enlace hay un tope aunque cambie la IP."""
+    import asyncio
+    files, shares, c = make(tree)
+    tok = shares.create(str(tree / "home" / "fotos"), True, password="buena")["token"]
+
+    async def burst(n, ip_of=lambda i: "1.2.3.4"):
+        transport = httpx.ASGITransport(app=c.app, client=("1.2.3.4", 1))
+        async with httpx.AsyncClient(transport=transport, base_url="http://s") as a:
+            return [r.status_code for r in await asyncio.gather(*(
+                a.post(f"/s/{tok}", data={"password": f"mal{i}"}) for i in range(n)))]
+    codes = asyncio.run(burst(20))
+    assert codes.count(401) == 5 and codes.count(429) == 15
+    # desde muchas IPs (o con la IP falseada): como mucho 30 por enlace cada 15 minutos
+    other = shares.create(str(tree / "home" / "fotos"), True, password="buena")["token"]
+
+    async def from_many(n):
+        out = []
+        for i in range(n):
+            transport = httpx.ASGITransport(app=c.app, client=(f"9.9.{i}.1", 1))
+            async with httpx.AsyncClient(transport=transport, base_url="http://s") as a:
+                out.append((await a.post(f"/s/{other}", data={"password": "no"})).status_code)
+        return out
+    got = asyncio.run(from_many(40))
+    assert got == [401] * 30 + [429] * 10
+    assert c.post(f"/s/{tok}", data={"password": "no"}).status_code in (401, 429)  # los demás enlaces, a lo suyo
+
+
+def test_absurd_paths_are_404_not_500(tree):
+    files, shares, c = make(tree)
+    tok = shares.create(str(tree / "home" / "fotos"), True)["token"]
+    deep = "/".join(["a"] * 1500)
+    for path in (f"/s/{tok}/dl", f"/s/{tok}", f"/s/{tok}/zip"):
+        assert c.get(path, params={"p": deep}).status_code == 404
+        assert c.get(path, params={"p": "x" * 5000}).status_code == 404
+
+
+async def test_real_path_of_something_very_deep_that_does_not_exist(tree):
+    from app.modules.files.files import Files
+    files = Files(LocalFS(tree / "home"), ["~"])
+    deep = str(tree / "home") + "/" + "/".join(["nada"] * 3000)
+    assert await files._real(deep) == deep  # sin RecursionError
+
+
+def test_panel_api_listen_cannot_take_the_panel_port_or_a_busy_one(api, tree):
+    r = api.put("/api/files/shares/settings", json={"enabled": True, "listen": "127.0.0.1:9300"})
+    assert r.status_code == 400 and "puerto del panel" in r.json()["detail"]
+    busy = socket.socket()
+    busy.bind(("127.0.0.1", 0))
+    busy.listen()
+    try:
+        port = busy.getsockname()[1]
+        good = free_port()
+        assert api.put("/api/files/shares/settings", json={"enabled": True, "listen": f"127.0.0.1:{good}"}).status_code == 200
+        r = api.put("/api/files/shares/settings", json={"listen": f"127.0.0.1:{port}"})
+        assert r.status_code == 400 and "no se puede escuchar" in r.json()["detail"]
+        v = api.get("/api/files/shares").json()  # se queda lo de antes, escuchando
+        assert v["settings"]["listen"] == f"127.0.0.1:{good}" and v["status"]["running"]
+    finally:
+        busy.close()
+
 def test_password_page_and_spaces(tree):
     import base64, hashlib, re as _re
     files, shares, c = make(tree)
@@ -695,8 +757,16 @@ async def test_npm_plan_and_apply():
     assert (await npm.plan(tok, "nuevo.example.com"))["host"] is None
     with pytest.raises(NPMError, match="caducado"):
         await npm.plan("OTRO", "archivos.example.com")
+    # el que existe y sirve otra cosa: solo con su id (visto en el plan y confirmado), y nunca si lleva al panel
+    n = len(fake.calls)
+    for replace in (None, 7, "2", True):
+        with pytest.raises(NPMError, match="ya sirve otra cosa"):
+            await npm.apply(tok, "archivos.example.com", "http://172.17.0.1:9301", 3, replace=replace)
+    with pytest.raises(NPMError, match="propio panel"):
+        await npm.apply(tok, "archivos.example.com", "http://172.17.0.1:9301", 3, replace=2, protect_ports=(8799,))
+    assert all(c[0] == "GET" for c in fake.calls[n:])
     # cambiar el que existe: reenvío, certificado y HTTPS; sin lista de acceso; el resto se deja
-    assert await npm.apply(tok, "archivos.example.com", "http://172.17.0.1:9301", 3) == {"id": 2, "created": False}
+    assert await npm.apply(tok, "archivos.example.com", "http://172.17.0.1:9301", 3, replace=2) == {"id": 2, "created": False}
     m, path, body = fake.calls[-1]
     assert (m, path) == ("PUT", "/api/nginx/proxy-hosts/2") and body == {
         "forward_scheme": "http", "forward_host": "172.17.0.1", "forward_port": 9301, "certificate_id": 3,
@@ -759,6 +829,9 @@ def test_panel_api_npm(api, monkeypatch):
     assert api.post("/api/files/shares/npm/connect", json=body).json()["host"]["id"] == 2
     assert api.get("/api/files/shares", params={"guide": 1}).json()["guide"]["npm_account"]["email"] == "yo@example.com"
     apply = {"api": body["api"], "domain": body["domain"], "cert": 3}
+    r = api.post("/api/files/shares/npm/apply", json=apply)  # sin confirmar que se cambia lo que hay: no
+    assert r.status_code == 400 and "ya sirve otra cosa" in r.json()["detail"]
+    apply["replace"] = 2
     v = api.post("/api/files/shares/npm/apply", json=apply).json()
     assert v["npm_done"] == {"id": 2, "created": False} and v["settings"]["url"] == "https://archivos.example.com"
     assert checks == ["https://archivos.example.com"] and v["check"]["ok"]

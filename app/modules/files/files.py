@@ -68,12 +68,17 @@ class Files:
         return self._roots
 
     async def _real(self, p: str) -> str:
-        try:
-            return await self.fs.realpath(p)
-        except NotFound:
-            if p == "/":
-                raise
-            return posixpath.join(await self._real(posixpath.dirname(p)), posixpath.basename(p))
+        """realpath de lo que existe y, lo que no, tal cual detrás (sin recursión: una ruta larguísima no la agota)."""
+        tail = []
+        while True:
+            try:
+                real = await self.fs.realpath(p)
+                return posixpath.join(real, *reversed(tail)) if tail else real
+            except NotFound:
+                if p in ("/", ""):
+                    raise
+                tail.append(posixpath.basename(p))
+                p = posixpath.dirname(p)
 
     async def resolve(self, path, follow: bool = True) -> str:
         """La ruta real (sin «..» ni enlaces) si está dentro de una carpeta de inicio. Con follow=False el último

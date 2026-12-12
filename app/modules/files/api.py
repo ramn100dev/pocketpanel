@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 
 from ... import auth
 from ...core import json_body
+from ...guard import parse_hosts
 from ...npm import NPMError, domain_of, npm_hint
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
@@ -85,7 +86,7 @@ def setup(ctx) -> APIRouter:
         return send_file(files.fs, p, st, request.headers.get("range", ""), inline)
 
     # --- enlaces para compartir (se sirven en otro puerto: share.py) ------------------------------------------
-    shares = Shares(ctx.cfg.data_dir)
+    shares = Shares(ctx.cfg.data_dir, reserved_ports=(ctx.cfg.panel_port,))
     server = ShareServer(public_app(files, shares, ctx.cfg.secret, ctx.tz), shares)
     ctx.lifecycle.append(server)
 
@@ -108,7 +109,8 @@ def setup(ctx) -> APIRouter:
         return list(await asyncio.gather(*(named(c) for c in found)))
 
     async def forward() -> str:
-        return forward_target(shares.settings["listen"], proxies_in_docker(await containers()))
+        # adónde escucha de verdad (no lo guardado, que puede no haber podido abrirse)
+        return forward_target(server.listening, proxies_in_docker(await containers())) if server.listening else ""
 
     async def guide() -> dict:
         """Las pistas de la guía de 🔗: el proxy en Docker, si hay ufw, adónde reenviar, la regla del cortafuegos, si el
@@ -146,12 +148,19 @@ def setup(ctx) -> APIRouter:
 
     @r.put("/shares/settings")
     async def share_settings(request: Request):
+        before, check = dict(shares.settings), shares.check
         try:
             restart = shares.set_settings(await json_body(request))
         except ShareError as e:
             raise HTTPException(400, str(e))
         if restart:
             await server.reload()
+            if shares.settings["enabled"] and server.status()["error"]:  # no se ha podido abrir: se deja lo de antes
+                error = server.status()["error"]
+                shares.settings, shares.check = before, check
+                shares.save()
+                await server.reload()
+                raise HTTPException(400, error)
         return await share_state()
 
     @r.post("/shares")
@@ -194,8 +203,11 @@ def setup(ctx) -> APIRouter:
         domain = domain_of(b.get("domain"))
         if not shares.settings["enabled"] or not server.status()["running"]:
             raise ShareError("primero el paso 1: encenderlo y que esté escuchando")
+        if domain in parse_hosts(ctx.cfg.allowed_hosts):
+            raise ShareError(f"{domain} es la dirección del propio panel: para los enlaces usa otro dominio")
         npm, token = await ctx.npm.session()
-        done = await npm.apply(token, domain, await forward(), b.get("cert"))
+        done = await npm.apply(token, domain, await forward(), b.get("cert"), replace=b.get("replace"),
+                               protect_ports=(ctx.cfg.panel_port,))
         if shares.set_settings({"url": f"https://{domain}"}):
             await server.reload()
         await check_public(shares)

@@ -602,7 +602,7 @@ function npmPlan(c, err) {
     doIt.textContent = cert.value === "new" ? "Pidiendo el certificado…" : "Aplicando…";
     try {
       shares = await api("/api/files/shares/npm/apply", { method: "POST",
-        body: { domain: c.domain, cert: cert.value === "new" ? "new" : Number(cert.value) } });
+        body: { domain: c.domain, cert: cert.value === "new" ? "new" : Number(cert.value), replace: h?.id ?? null } });
       npmConn = null;
       if (cur) bars();
       toast(shares.check?.ok ? "Hecho: ya funciona" : "Hecho en NPM, pero aún no llega: mira el paso 3", !shares.check?.ok);

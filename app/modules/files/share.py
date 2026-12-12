@@ -51,6 +51,7 @@ MAX_EXPIRES = 10 * 365 * 86400
 KEEP_EXPIRED = 7 * 86400     # los caducados se ven en la lista una semana y luego se borran solos
 MAX_ZIP_ENTRIES = 50000
 MAX_ZIPS = 3                 # .zip a la vez: cada uno recorre la carpeta por el SSH del panel
+MAX_REL, MAX_DEPTH = 2048, 64  # lo más largo y hondo que se acepta en ?p= de un enlace
 MAX_ITEMS = 5000             # por carpeta en la página
 COOKIE = "pp_share"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -166,9 +167,10 @@ def _url(v) -> str:
 class Shares:
     """Los ajustes y los enlaces, en data/shares.json."""
 
-    def __init__(self, data_dir: str, clock=time.time):
+    def __init__(self, data_dir: str, clock=time.time, reserved_ports=()):
         self.path = Path(data_dir) / FILE
         self.clock = clock
+        self.reserved = set(reserved_ports)  # el del panel: si los enlaces lo cogieran antes, el panel no arrancaría
         try:
             d = json.loads(self.path.read_text())
         except FileNotFoundError:
@@ -208,6 +210,8 @@ class Shares:
             v = str(b["listen"] or "").strip()
             if v:
                 host, port = parse_listen(v)
+                if port in self.reserved:
+                    raise ShareError(f"listen: el {port} es el puerto del panel; elige otro (p. ej. 9301)")
                 v = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
             new["listen"] = v
         if new["enabled"] and not new["listen"]:
@@ -488,7 +492,8 @@ def media(name: str) -> bool:
 def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
     """Solo /s/<código>: la página del enlace, la descarga, el .zip de una carpeta y la contraseña."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    limiter = auth.LoginLimiter()
+    limiter = auth.LoginLimiter(max_all=0)  # por IP y enlace…
+    per_link = auth.LoginLimiter(max_fails=30, window=900, max_all=0)  # …y por enlace, venga de donde venga
     zips = {"n": 0}
 
     @app.exception_handler(StarletteHTTPException)
@@ -519,6 +524,8 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
     async def target(link: dict, rel: str) -> tuple[str, str, dict]:
         """(ruta real, relativa limpia, stat) de lo que se pide dentro del enlace."""
         parts = [x for x in (rel or "").split("/") if x]
+        if len(rel or "") > MAX_REL or len(parts) > MAX_DEPTH:  # nada real es tan largo: ni se mira
+            raise HTTPException(404)
         if "\0" in (rel or "") or any(x in (".", "..") or x.startswith(".") for x in parts):
             raise HTTPException(404)
         if parts and not link["dir"]:
@@ -664,19 +671,23 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         if not link.get("password"):
             return RedirectResponse(f"/s/{token}", 303)
         ip = f"{request.client.host if request.client else '?'}|{token}"  # por enlace: uno no bloquea los demás
-        if not limiter.allowed(ip):
-            return lock_page(token, link, "Demasiados intentos: espera unos minutos.", 429)
         body = b""
-        async for chunk in request.stream():
+        async for chunk in request.stream():  # primero el cuerpo: entre mirar el límite y apuntar el intento, nada de await
             body += chunk
             if len(body) > 4096:
                 return lock_page(token, link, "Contraseña demasiado larga.", 413)
+        if not per_link.allowed(token) or not limiter.attempt(ip):
+            return lock_page(token, link, "Demasiados intentos: espera unos minutos.", 429)
+        per_link.fail(token)  # cuenta ya; si acierta, se perdona
         body = body.decode(errors="replace")
         pw = (parse_qs(body).get("password") or [""])[0]
-        if not (auth.verify_pin(pw, link["password"]) or (pw != pw.strip() and auth.verify_pin(pw.strip(), link["password"]))):
-            limiter.fail(ip)
-            return lock_page(token, link, "Contraseña incorrecta.", 401)
+        good = await auth.verify_pin_async(pw, link["password"])
+        if not good and pw != pw.strip():
+            good = await auth.verify_pin_async(pw.strip(), link["password"])
+        if not good:
+            return lock_page(token, link, "Contraseña incorrecta.", 401)  # el intento ya contó
         limiter.ok(ip)
+        per_link.forgive(token)  # solo el suyo: acertar no le da más intentos a otro
         r = RedirectResponse(f"/s/{token}", 303)
         age = int(link["expires"] - shares.clock()) if link.get("expires") else 30 * 86400
         r.set_cookie(COOKIE, Shares.pass_cookie(token, link, secret), max_age=max(60, min(age, 30 * 86400)),
@@ -821,6 +832,8 @@ class ShareServer:
             return
         try:
             host, port = parse_listen(s["listen"])
+            if port in self.shares.reserved:
+                raise ShareError(f"el {port} es el puerto del panel: elige otro en «Escuchar en»")
         except ShareError as e:
             self.error = str(e)
             return

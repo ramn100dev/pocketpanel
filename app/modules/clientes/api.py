@@ -63,7 +63,7 @@ def setup(ctx) -> APIRouter:
     async def npm(request: Request):
         body = await json_body(request)
         await call(cl.npm_cred, body.get("email"), body.get("password"))
-        ctx.npm.store(*npm_cred_input(body.get("email"), body.get("password")))  # la cuenta de todo el panel
+        ctx.npm.store(*npm_cred_input(body.get("email"), body.get("password")), api="")  # comprobada en la de siempre  # la cuenta de todo el panel
         return {"ok": True}
 
     # La cuenta de NPM es una para todo el panel: la que ya tengan los scripts vale para los demás módulos, y la que se

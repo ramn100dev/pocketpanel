@@ -127,8 +127,10 @@ class NPM:
                     "enabled": bool(h.get("enabled", True))}
         return {"domain": domain, "certs": certs, "host": host}
 
-    async def apply(self, token: str, domain: str, forward: str, cert) -> dict:
-        """Deja el host de `domain` reenviando a `forward` con HTTPS. cert: id de un certificado o "new" (Let's Encrypt)."""
+    async def apply(self, token: str, domain: str, forward: str, cert, replace=None, protect_ports=()) -> dict:
+        """Deja el host de `domain` reenviando a `forward` con HTTPS. cert: id de un certificado o "new" (Let's Encrypt).
+        Un host que ya reenvía a otra cosa solo se cambia con replace = su id (lo que se vio en el plan y se confirmó);
+        uno que reenvía a un puerto de protect_ports (el del panel), nunca."""
         try:
             u = urlsplit(forward)
             ipaddress.ip_address(u.hostname or "")
@@ -140,6 +142,10 @@ class NPM:
         if h and [d for d in h["domain_names"] if d != domain]:
             raise NPMError(f"ese host de NPM también lleva {', '.join(d for d in h['domain_names'] if d != domain)}: "
                            "cambiarlo los rompería; usa otro dominio o sepáralo a mano en NPM")
+        if h and h.get("forward_port") in protect_ports:
+            raise NPMError(f"{domain} lleva al propio panel: para los enlaces usa otro dominio")
+        if h and (h.get("forward_host"), h.get("forward_port")) != (u.hostname, u.port) and replace != h["id"]:
+            raise NPMError(f"{domain} ya sirve otra cosa en NPM: pulsa «Comprobar» para ver qué cambiaría y confírmalo")
         if cert == "new":
             c = await self._req("POST", "/nginx/certificates", token, timeout=300, body={
                 "provider": "letsencrypt", "nice_name": domain, "domain_names": [domain], "meta": {"dns_challenge": False}})

@@ -82,6 +82,11 @@ def test_clientes_shares_its_account(tmp_path):
     assert any("cat ~/.config/npm-cred" in cmd for cmd, _ in seen) and ctx.npm.saved()["password"] == " bien "
     assert c.post("/api/clientes/npm", json={"email": "otro@example.com", "password": "nueva"}).status_code == 200
     assert ctx.npm.saved()["email"] == "otro@example.com" and ctx.npm.saved()["password"] == "nueva"
+    # Clientes la comprueba contra el NPM de siempre: una dirección guardada antes (quizá de otro) no se queda con ella,
+    # o la contraseña buena acabaría yendo allí
+    ctx.npm.store("x@example.com", "y", api="http://attacker.example:8080")
+    assert c.post("/api/clientes/npm", json={"email": "otro@example.com", "password": "nueva"}).status_code == 200
+    assert "api" not in ctx.npm.saved() or not ctx.npm.saved()["api"]
     # guardada desde otro módulo: a los scripts de Clientes también les llega
     fake = FakeNPM()
     ctx.npm.make = lambda url: fake.npm()
